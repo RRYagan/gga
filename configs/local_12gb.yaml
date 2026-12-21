@@ -1,0 +1,47 @@
+profile: local_12gb
+
+hardware:
+  device: cuda
+  vram_gb: 12.0
+  ram_gb: 64.0
+  step_budget_ms: 200.0
+  reflex_target_ms: 15.0
+
+data_engine:
+  img_shape: [128, 128, 3]
+  act_dim: 32
+  ring_capacity: 32768
+  chunk_steps: 256
+  window_horizon: 8
+  window_stride: 2
+
+world_model:
+  latent_dim: 256
+  encoder_hidden_dim: 512
+  backbone: resnet18
+  predictor_hidden_dim: 256
+  predictor_layers: 4
+  checkpoint: work/checkpoints/lewm_multigame_surv.pt
+  survival_weight: 0.25
+  sigreg_lambda: 0.05
+  sigreg_slices: 64
+  cem_candidates: 128
+  cem_horizon: 6
+  cem_iters: 3
+  cem_top_k: 16
+  num_actions: 8
+  # Startup-compiled fixed-shape encoder/CEM path (CUDA only; falls back to eager).
+  compile_encoder: true
+  compile_predictor: true
+  compile_mode: reduce-overhead
+
+planner:
+  vlm_endpoint: "http://127.0.0.1:8080/v1/chat/completions"
+  vlm_timeout_s: 15.0
+  refresh_interval_steps: 50
+  stall_threshold_steps: 10
+  stall_delta_epsilon: 0.002
+
+telemetry:
+  save_video: true
+  max_sequence_len: 200
