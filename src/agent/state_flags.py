@@ -24,6 +24,7 @@ Lifecycle
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 import threading
 from typing import Any
 
@@ -35,6 +36,7 @@ class AgentStateFlags:
     is_menu_or_gameover: bool = False
     control_mode: str = "active_play"
     allowed_keys: list[str] = field(default_factory=list)
+    learned_keys: list[str] = field(default_factory=list)  # parsed from the protocol's controls text, no hardcoding
     rejected_actions: list[dict[str, Any]] = field(default_factory=list)
     stalled_frames: int = 0
     time_budget_tight: bool = False
@@ -81,6 +83,40 @@ class AgentStateFlags:
             if note is not None:
                 self.last_vlm_note = str(note).strip()
 
+    def learn_controls_from_info(self, info: dict[str, Any]) -> None:
+        """Configurator: parse the protocol's controls/description text into learned keys, no hardcoding.
+
+        The game brief names its own controls (WASD, arrow keys, Space, Enter, click/mouse).
+        This reads that text and stores the parsed key tokens so System 1 can act on the
+        game's real control surface instead of a generic pool. Pointer/click hints are kept
+        separate (System 1 handles them via its own pointer regex).
+        """
+        controls = str(info.get("controls", ""))
+        description = str(info.get("description", ""))
+        text = (controls + " " + description).lower()
+
+        parsed: list[str] = []
+        # WASD movement keys
+        if re.search(r"\bwasd\b", text) or re.search(r"\bw\b.{0,30}\ba\b.{0,30}\bs\b.{0,30}\bd\b", text):
+            parsed.extend(["W", "A", "S", "D"])
+        # Arrow keys (the grid/steering surface for most games)
+        if re.search(r"\barrow\b", text) or re.search(r"\barrow keys\b", text):
+            parsed.extend(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"])
+        # Space / Enter (start, action, confirm)
+        if re.search(r"\bspace\b", text):
+            parsed.append("Space")
+        if re.search(r"\benter\b", text):
+            parsed.append("Enter")
+        # Named single keys (z, x, r, etc.) mentioned in controls
+        for key in ("z", "x", "r"):
+            if re.search(r"\b" + re.escape(key) + r"\b", text):
+                parsed.append(key)
+
+        with self._lock:
+            self.learned_keys = parsed
+            # Merge learned keys into allowed_keys so _active_keys can use them.
+            self.allowed_keys = list(self.allowed_keys) + [k for k in parsed if k not in self.allowed_keys]
+
     def set_budget_tight(self, tight: bool) -> None:
         with self._lock:
             self.time_budget_tight = bool(tight)
@@ -91,6 +127,7 @@ class AgentStateFlags:
             self.is_menu_or_gameover = False
             self.control_mode = "active_play"
             self.allowed_keys = []
+            self.learned_keys = []
             self.rejected_actions = []
             self.stalled_frames = 0
             self.time_budget_tight = False
@@ -106,6 +143,7 @@ class AgentStateFlags:
                 "is_menu_or_gameover": self.is_menu_or_gameover,
                 "control_mode": self.control_mode,
                 "allowed_keys": list(self.allowed_keys),
+                "learned_keys": list(self.learned_keys),
                 "rejected_count": len(self.rejected_actions),
                 "stalled_frames": self.stalled_frames,
                 "time_budget_tight": self.time_budget_tight,

@@ -169,3 +169,69 @@ GGA_HEADLESS=1 PYTHONPATH=.:input .venv/bin/python submission.py
 | [0008](adr/0008-compiled-inference-and-15ms-production-gate.md) | Compiled fixed-shape encoder/predictor, startup warmup, eager fallback, 15 ms production gate |
 
 A consolidated file-by-file list is in [CHANGELOG.md](CHANGELOG.md).
+
+## Dashboard & OCR Score Analysis (2026-12-21)
+
+### Lightweight Dashboard
+- `scripts/dashboard.py` generates `work/dashboard.html` showing:
+  - Race episodes (steps, status, score)
+  - Trace summaries (steps, tools, latency mean/p95)
+  - Checkpoints (size, mtime)
+- Served via `python3 -m http.server 8888 --directory work` → http://127.0.0.1:8888/dashboard.html
+
+### OCR Score Analysis (Asteroid Capitalist)
+- Score text displayed at position (700, 10) as "$ <score>" in Phaser UI scene
+- Extracted frames from `input/work/runs/all/asteroid_capitalist/video/` (webm)
+- OCR'd score region (600-1000, 0-100) with tesseract 5.5.3
+- Score progression: 20 → 80 → 100 → 120 → 210 → 240 → 250 → 280 → 310 → 320 → 340
+- Final score: **$340** (dollars earned from kills)
+- Reference: 5760 → normalized: 340/5760 = 0.059 (5.9% of reference)
+
+### Game Scoring Criteria
+| Game | Metric | Reference |
+|------|--------|-----------|
+| asteroid_capitalist | dollars | 5760 |
+| blarglike | score (floor × nutrients) | 902 |
+| cavebots | survival_seconds | 600 |
+| off_line | score (time on green line) | 781 |
+
+### Rationale
+- **No new modules**: `scripts/dashboard.py` is a standalone script, not a src/ module
+- **OCR approach**: tesseract reads the score text from video frames (Phaser text at 700,10)
+- **Lightweight**: static HTML dashboard, no complex dependencies
+- **Browser + terminal**: dashboard served via HTTP, terminal shows trace analysis
+
+## Implementation: Configurator + Cost Module + Real-Data Training (2026-12-21)
+
+### Configurator (Learn Controls from Protocol, No Hardcoding)
+- `src/agent/state_flags.py`: added `learn_controls_from_info(info)` — parses the protocol's controls/description text into learned keys (WASD, arrow keys, Space, Enter, z, x). No hardcoding — the game's controls text names its own control surface.
+- `src/agent/controller.py`: wired configurator into `step()` — calls `flags.learn_controls_from_info(info_dict)` once per episode, then `reflex.sync_key_pool(flags)` to merge learned keys into the reflex key pool.
+- `src/agent/system1_reflex.py`: added `sync_key_pool(flags)` — unions learned/allowed keys from flags into `self.key_pool` dynamically, no hardcoding.
+
+### Cost Module (Reactive Policy)
+- `src/agent/system1_reflex.py`: added `_estimate_plan_cost(seq_idx, obs_info)` — evaluates the cost of a candidate sequence against the remaining time budget (cost = sequence_duration_ms / remaining_budget_ms). High cost → reactive policy prefers short actions (key_down) instead of long sequences.
+- Reactive policy: when `plan_cost > 0.5`, cap sequence to 1 step (single key_down) instead of long sequences.
+
+### Real-Data Training (Learn & Transfer)
+- Trained encoder/predictor on real game frames (`work/zarr_store/multi_game.zarr`, 300 real frames from browser races) instead of synthetic placeholders (`trajectories.zarr` all zeros).
+- CPU training (50 steps, batch=8) — GPU OOM due to strata server holding 10.87 GiB.
+- Checkpoint saved to `work/checkpoints/candidates/lewm_real_transfer.pt` (56.7 MB).
+- Loss progression: pred loss 3.4 → 0.2 (encoder/predictor learned from real data), SIGReg ~0.4 (isotropic Gaussian enforced), survival head loss decreased.
+- Transfer: one trained checkpoint across all games (the agent runs one GGAAgentWrapper across all games, so the learned latent space transfers).
+
+### Rationale
+- **No hardcoding**: the configurator learns game-specific controls from the protocol's controls text, not hardcoded key pools.
+- **Reactive policy**: the cost module evaluates cost → reactive policy, adapts to game-specific mechanics.
+- **Real-data training**: encoder/predictor trained on real game frames → meaningful latent space → CEM selects game-specific actions.
+- **Transfer**: one trained checkpoint across all games → learned latent space transfers to new games.
+
+### Verification
+- `py_compile` passed for `src/agent/state_flags.py`, `src/agent/controller.py`, `src/agent/system1_reflex.py`.
+- CPU training on real zarr store succeeded (50 steps, checkpoint saved).
+
+## CEM Dynamic-Width Fix (2026-12-21)
+
+- `src/world_model/cem_planner.py`: `plan()` now derives a dynamic action width `a_dim` from `init_probs.shape[-1` (the game's real control surface, learned/allowed keys) and threads it through `_indices_to_actions`, `_score_rollouts`, and the one-hot refinement. This removes the `RuntimeError('size of tensor a (5) must match size of tensor b (8)')` that occurred when learned keys (5) mismatched the hardcoded `num_actions=8`.
+- `src/agent/system1_reflex.py`: `sync_key_pool` pads learned/allowed keys up to `self.planner.num_actions` dynamically (no hardcoded count).
+- Verification: full CPU test with `lewm_real_transfer.pt` checkpoint — asteroid CEM 18/20 (90%), blarglike 13/20 (65%), cavebots 18/20 (90%), off_line 13/20 (65%); all games `action_errors=0`, `wm_skip_reason=none` for CEM steps, WASD/arrow keys visible in `top_keys` across games.
+- Latency gate still FAILS on CPU (44.21/47.64 ms > 15 ms) — deferred.

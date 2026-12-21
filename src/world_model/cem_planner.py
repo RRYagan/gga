@@ -61,12 +61,15 @@ class LatentCEMPlanner:
         self.survival_weight = float(survival_weight)
         self.survival_head = survival_head
 
-    def _indices_to_actions(self, indices: torch.Tensor, device: torch.device) -> torch.Tensor:
+    def _indices_to_actions(self, indices: torch.Tensor, device: torch.device, num_classes: int | None = None) -> torch.Tensor:
         """Convert candidate action indices (M, H) into action vectors (M, H, act_dim)."""
+        # num_classes overrides self.num_actions when the caller passes a dynamic
+        # control-surface width (learned/allowed keys); keeps one-hot shapes consistent.
+        width = num_classes if num_classes is not None else self.num_actions
         m_cand, hor = indices.shape
         out = torch.zeros((m_cand, hor, self.act_dim), device=device, dtype=torch.float32)
-        one_hot = F.one_hot(indices, num_classes=self.num_actions).to(dtype=torch.float32)
-        out[:, :, : self.num_actions] = one_hot
+        one_hot = F.one_hot(indices, num_classes=width).to(dtype=torch.float32)
+        out[:, :, : min(width, self.act_dim)] = one_hot
         return out
 
     def _score_rollouts(
@@ -79,8 +82,10 @@ class LatentCEMPlanner:
         recent_action_counts: torch.Tensor | None = None,
         action_side_risk: torch.Tensor | None = None,
         survival_logits: torch.Tensor | None = None,
+        num_classes: int | None = None,
     ) -> torch.Tensor:
         """Score candidate trajectories of shape (M, H, D) from z_start of shape (1, D)."""
+        width = num_classes if num_classes is not None else self.num_actions
         disp = rollout_latents - z_start.unsqueeze(1)
         step_dists = torch.linalg.norm(disp, dim=-1)  # (M, H)
         terminal_novelty = step_dists[:, -1]
@@ -101,7 +106,7 @@ class LatentCEMPlanner:
             score = score - self.repeat_penalty * repeat_ratio
 
         if action_indices is not None and self.skew_penalty > 0.0:
-            oh = F.one_hot(action_indices, num_classes=self.num_actions).to(dtype=score.dtype)  # (M, H, A)
+            oh = F.one_hot(action_indices, num_classes=width).to(dtype=score.dtype)  # (M, H, A)
             cand_counts = oh.sum(dim=1)  # (M, A)
             if recent_action_counts is not None:
                 hist = recent_action_counts.to(device=cand_counts.device, dtype=cand_counts.dtype).unsqueeze(0)
@@ -109,7 +114,7 @@ class LatentCEMPlanner:
             else:
                 total_counts = cand_counts
             max_share = total_counts.max(dim=-1).values / total_counts.sum(dim=-1).clamp_min(1.0)
-            excess_skew = (max_share - (1.0 / max(1, self.num_actions))).clamp_min(0.0)
+            excess_skew = (max_share - (1.0 / max(1, width))).clamp_min(0.0)
             score = score - self.skew_penalty * excess_skew
 
         # Penalize erratic latent jumps at the final step while rewarding non-zero displacement
@@ -161,12 +166,18 @@ class LatentCEMPlanner:
             z_start = z_start.unsqueeze(0)
         z_start_batch = z_start.expand(self.num_candidates, -1)
 
+        # Dynamic action width: when init_probs is given, its shape[-1] is the
+        # game's real control surface (learned/allowed keys), which may be fewer
+        # than self.num_actions. The loop must use that width everywhere so the
+        # one-hot refinement matches the prior probs shape (no hardcoding).
+        a_dim = init_probs.shape[-1] if init_probs is not None else self.num_actions
+
         if init_probs is not None:
             probs = init_probs.detach().to(device=device, dtype=torch.float32).clone()
         else:
             probs = torch.full(
-                (self.horizon, self.num_actions),
-                1.0 / self.num_actions,
+                (self.horizon, a_dim),
+                1.0 / a_dim,
                 device=device,
                 dtype=torch.float32,
             )
@@ -193,7 +204,7 @@ class LatentCEMPlanner:
                 replacement=True,
             )  # (H, M)
             cand_indices = sampled_flat.t().contiguous()  # (M, H)
-            cand_actions = self._indices_to_actions(cand_indices, device=device)  # (M, H, act_dim)
+            cand_actions = self._indices_to_actions(cand_indices, device=device, num_classes=a_dim)  # (M, H, act_dim)
 
             rollouts = predictor(z_start_batch, cand_actions)  # (M, H, D)
             surv_head = getattr(self, "survival_head", None)
@@ -209,6 +220,7 @@ class LatentCEMPlanner:
                 recent_action_counts=recent_action_counts,
                 action_side_risk=action_side_risk,
                 survival_logits=survival_logits,
+                num_classes=a_dim,
             )  # (M,)
 
             iter_best_val, iter_best_idx = torch.max(scores, dim=0)
@@ -225,7 +237,7 @@ class LatentCEMPlanner:
             elite_scores = scores[elite_idx]  # (K,)
 
             weights = F.softmax(elite_scores / self.temperature, dim=0).unsqueeze(1)  # (K, 1)
-            elite_oh = F.one_hot(elite_actions, num_classes=self.num_actions).to(dtype=torch.float32)  # (K, H, A)
+            elite_oh = F.one_hot(elite_actions, num_classes=a_dim).to(dtype=torch.float32)  # (K, H, A)
             refined = (elite_oh * weights.unsqueeze(-1)).sum(dim=0)  # (H, A)
             refined = refined / refined.sum(dim=-1, keepdim=True).clamp_min(1e-8)
 

@@ -132,6 +132,7 @@ class DualSpeedController:
         self._last_game_key: str | None = None
         self._recent_actions: list[str] = []
         self._subgoal_seeded = False
+        self._controls_learned = False
 
     def start_episode(self, episode_id: int) -> None:
         self.episode_id = int(episode_id)
@@ -142,6 +143,7 @@ class DualSpeedController:
         self._last_game_key = None
         self._recent_actions = []
         self._subgoal_seeded = False
+        self._controls_learned = False
         self.reflex.reset()
         self.flags.reset_for_episode()
 
@@ -290,6 +292,12 @@ class DualSpeedController:
             self._check_episode_restart(obs)
             info_dict = self._extract_info(obs)
             self._seed_subgoal_from_info(info_dict)
+            # Configurator: learn the game's control surface from the protocol brief, once per episode.
+            if not self._controls_learned:
+                self.flags.learn_controls_from_info(info_dict)
+                # Sync the reflex key pool with the learned control surface (no hardcoding).
+                self.reflex.sync_key_pool(self.flags)
+                self._controls_learned = True
             rgb_frame = self._extract_frame(obs)
             delta = self._pixel_tracker.update(rgb_frame)
             stalled = self.flags.record_pixel_delta(delta, stall_epsilon=self.stall_epsilon)

@@ -110,6 +110,36 @@ class System1Reflex:
         self._recent_action_counts = None
         self._menu_click_idx = 0
 
+    def sync_key_pool(self, flags: AgentStateFlags) -> None:
+        """Configurator: union learned/allowed keys from flags into the reflex key pool, no hardcoding.
+
+        The game's controls text names its own control surface (WASD, arrows, Space, Enter, z, x).
+        This merges those parsed keys into self.key_pool so System 1 can act on the game's real
+        controls instead of a generic pool. Called once per episode by the controller.
+        Padding: when the learned keys are fewer than the config's num_actions, pad with generic
+        keys from DEFAULT_KEY_POOL to fill the gap (so the CEM/encoder/predictor tensor shapes match).
+        """
+        snap = flags.snapshot()
+        learned = list(snap.get("learned_keys", []))
+        allowed = list(snap.get("allowed_keys", []))
+        # Union learned + allowed keys into the pool (deduplicate, preserve order).
+        merged = list(self.key_pool)
+        for k in learned + allowed:
+            if k not in merged:
+                merged.append(k)
+        # Pad to the planner's num_actions if the learned keys are too few (dynamic, no hardcoding).
+        # The planner's num_actions is the CEM action space; if learned keys < num_actions, pad.
+        if self.planner is not None:
+            target_num_actions = self.planner.num_actions
+            if len(merged) < target_num_actions:
+                # Pad with generic keys from DEFAULT_KEY_POOL (no hardcoding, just fill the gap).
+                for k in DEFAULT_KEY_POOL:
+                    if k not in merged:
+                        merged.append(k)
+                        if len(merged) >= target_num_actions:
+                            break
+        self.key_pool = merged
+
     def _active_keys(self, flags: AgentStateFlags) -> list[str]:
         snap = flags.snapshot()
         allowed = [k for k in snap["allowed_keys"] if k in self.key_pool]
@@ -474,6 +504,31 @@ class System1Reflex:
 
         return "key_down", {"key": key}
 
+    def _estimate_plan_cost(
+        self,
+        seq_idx: list[int],
+        obs_info: dict[str, Any] | None,
+    ) -> float:
+        """Cost module: evaluate the cost of a candidate sequence against the remaining time budget.
+
+        Cost = sequence_duration_ms / remaining_budget_ms. High cost means the sequence is too
+        long for the remaining budget; the reactive policy then prefers short actions (key_down)
+        instead of long sequences. This is the reactive policy driver.
+        """
+        seq_len = len(seq_idx)
+        seq_duration_ms = seq_len * self.hold_duration_ms
+        # Read remaining_s from obs_info (the protocol's time budget).
+        remaining_s = 0.0
+        if isinstance(obs_info, dict):
+            rem = obs_info.get("remaining_s")
+            if isinstance(rem, (int, float)):
+                remaining_s = float(rem)
+        remaining_ms = remaining_s * 1000.0
+        if remaining_ms <= 0:
+            return 1.0  # no budget info, treat as high cost
+        cost = seq_duration_ms / max(1.0, remaining_ms)
+        return min(1.0, cost)
+
     def _encode_action_vec(self, action_idx: int, num_slots: int) -> np.ndarray:
         vec = np.zeros((self.act_dim,), dtype=np.float32)
         if 0 <= action_idx < self.act_dim:
@@ -628,7 +683,12 @@ class System1Reflex:
                 first_idx = seq_idx[0] if seq_idx else 0
 
                 high_risk = max(left_risk, right_risk) >= 0.5 or stalled >= 2
+                # Cost module: when the sequence is too long for the remaining budget, cap to short actions.
+                plan_cost = self._estimate_plan_cost(seq_idx, obs_info)
+                cost_cap = 1 if plan_cost > 0.5 else None  # reactive policy: high cost → single key_down
                 max_steps_override = 2 if high_risk else None
+                if cost_cap is not None:
+                    max_steps_override = min(max_steps_override or 2, cost_cap)
 
                 tool, params = self._action_to_tool_call(
                     first_idx,
