@@ -235,3 +235,15 @@ A consolidated file-by-file list is in [CHANGELOG.md](CHANGELOG.md).
 - `src/agent/system1_reflex.py`: `sync_key_pool` pads learned/allowed keys up to `self.planner.num_actions` dynamically (no hardcoded count).
 - Verification: full CPU test with `lewm_real_transfer.pt` checkpoint — asteroid CEM 18/20 (90%), blarglike 13/20 (65%), cavebots 18/20 (90%), off_line 13/20 (65%); all games `action_errors=0`, `wm_skip_reason=none` for CEM steps, WASD/arrow keys visible in `top_keys` across games.
 - Latency gate still FAILS on CPU (44.21/47.64 ms > 15 ms) — deferred.
+
+## Longer Training + Game Run (300 steps, 2026-12-21)
+
+- Trained `lewm_real_transfer_300.pt` on `work/zarr_store/multi_game.zarr` (292 windows, 300 steps, CPU).
+- Loss progression: pred 3.52 → 0.09 (converged), survival 0.74 → 0.01, mean_std ~1.0 (isotropic Gaussian maintained by final BatchNorm1d). SIGReg rose to 4.26 at step 300 — latent geometry drift noted, but pred/surv converged.
+- Game run (4 games x 20 steps) with the 300-step checkpoint:
+  - asteroid_capitalist: CEM 18/20 (90%), WASD+arrows, 0 errors, S/D pressed 29x each (stronger than 50-step run)
+  - blarglike: CEM 13/20 (65%), arrows+r, 0 errors
+  - cavebots: CEM 18/20 (90%), arrows+r, 0 errors
+  - off_line: CEM 13/20 (65%), arrows+Space, 0 errors
+- `wm_skip_reason=none` for every CEM step; `learned_keys` correct per game (configurator parsed the protocol controls, no hardcoding).
+- Latency gate still FAILS on CPU (35/40 ms > 15 ms) — deferred.
