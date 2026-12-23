@@ -115,7 +115,7 @@ class ZarrEpisodeSampler:
         meta_np = (
             np.asarray(self._meta[:], dtype=np.float32)
             if int(self._meta.shape[0]) > 0
-            else np.empty((0, 3), dtype=np.float32)
+            else np.empty((0, 5), dtype=np.float32)
         )
         self.survival_targets: np.ndarray = self._compute_survival_targets(meta_np)
         self.valid_starts: np.ndarray = self._build_valid_starts(meta_np)
@@ -129,6 +129,8 @@ class ZarrEpisodeSampler:
         ep_ids = meta_np[:, 0]
         valid = meta_np[:, 1]
         deltas = np.maximum(0.0, meta_np[:, 2])
+        reward = meta_np[:, 3]
+        done = meta_np[:, 4]
 
         targets = np.ones((n_total,), dtype=np.float32)
         horizon_norm = float(max(1, self.horizon))
@@ -181,6 +183,18 @@ class ZarrEpisodeSampler:
             dead_step = r_deltas < 1e-4
             ep_scores = np.where(dead_step, ep_scores * 0.25, ep_scores)
             ep_scores = np.where(invalid_mask, 0.0, ep_scores)
+            
+            # Add reward contribution per-step
+            r_reward = reward[run]
+            ep_scores = ep_scores + r_reward * 0.5
+            
+            # Multiply by done factor (terminal steps get lower score)
+            r_done = done[run]
+            ep_scores = np.where(r_done > 0.5, ep_scores * 0.5, ep_scores)
+            
+            # Clip to [0,1] within the run
+            ep_scores = np.clip(ep_scores, 0.0, 1.0)
+            
             targets[run] = ep_scores.astype(np.float32)
 
         return np.clip(targets, 0.0, 1.0)
@@ -191,7 +205,7 @@ class ZarrEpisodeSampler:
             meta_np = (
                 np.asarray(self._meta[:], dtype=np.float32)
                 if int(self._meta.shape[0]) > 0
-                else np.empty((0, 3), dtype=np.float32)
+                else np.empty((0, 5), dtype=np.float32)
             )
         n_total = int(meta_np.shape[0])
         if n_total < self.win_len:

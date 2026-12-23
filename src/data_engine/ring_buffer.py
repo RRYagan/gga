@@ -32,7 +32,7 @@ class RingSnapshot:
 
     frames: np.ndarray   # (N, H, W, C) uint8
     actions: np.ndarray  # (N, A) float32
-    meta: np.ndarray     # (N, 3) float32 -> [episode_id, valid, pixel_delta]
+    meta: np.ndarray     # (N, 5) float32 -> [episode_id, valid, pixel_delta, reward, done]
 
 
 class SharedTrajectoryRingBuffer:
@@ -66,7 +66,7 @@ class SharedTrajectoryRingBuffer:
 
         frame_bytes = self.capacity * int(np.prod(self.img_shape)) * np.dtype(np.uint8).itemsize
         action_bytes = self.capacity * self.act_dim * np.dtype(np.float32).itemsize
-        meta_bytes = self.capacity * 3 * np.dtype(np.float32).itemsize
+        meta_bytes = self.capacity * 5 * np.dtype(np.float32).itemsize
 
         self._lock = threading.Lock()
         self._closed = False
@@ -79,7 +79,7 @@ class SharedTrajectoryRingBuffer:
 
         self.frames = np.ndarray((self.capacity, *self.img_shape), dtype=np.uint8, buffer=self._shm_frames.buf)
         self.actions = np.ndarray((self.capacity, self.act_dim), dtype=np.float32, buffer=self._shm_actions.buf)
-        self.meta = np.ndarray((self.capacity, 3), dtype=np.float32, buffer=self._shm_meta.buf)
+        self.meta = np.ndarray((self.capacity, 5), dtype=np.float32, buffer=self._shm_meta.buf)
 
     def push(
         self,
@@ -88,6 +88,8 @@ class SharedTrajectoryRingBuffer:
         episode_id: int,
         valid: bool = True,
         pixel_delta: float = 0.0,
+        reward: float = 0.0,
+        done: bool = False,
     ) -> int:
         """Append one transition at write_idx % capacity and return its global step index."""
         frame_arr = np.asarray(frame_rgb, dtype=np.uint8)
@@ -108,6 +110,8 @@ class SharedTrajectoryRingBuffer:
             self.meta[slot, 0] = float(episode_id)
             self.meta[slot, 1] = 1.0 if valid else 0.0
             self.meta[slot, 2] = float(pixel_delta)
+            self.meta[slot, 3] = float(reward)
+            self.meta[slot, 4] = 1.0 if done else 0.0
 
             current_idx = self.write_idx
             self.write_idx += 1
@@ -125,7 +129,7 @@ class SharedTrajectoryRingBuffer:
                 return RingSnapshot(
                     frames=np.empty((empty_n, *self.img_shape), dtype=np.uint8),
                     actions=np.empty((empty_n, self.act_dim), dtype=np.float32),
-                    meta=np.empty((empty_n, 3), dtype=np.float32),
+                    meta=np.empty((empty_n, 5), dtype=np.float32),
                 )
 
             indices = np.arange(clamped_start, clamped_end, dtype=np.int64) % self.capacity

@@ -52,12 +52,14 @@ class CausalLatentPredictor(nn.Module):
         hidden_dim: int = 256,
         num_layers: int = 4,
         max_horizon: int = 32,
+        num_games: int = 100,
     ) -> None:
         super().__init__()
         self.latent_dim = int(latent_dim)
         self.act_dim = int(act_dim)
         self.hidden_dim = int(hidden_dim)
         self.max_horizon = int(max_horizon)
+        self.num_games = int(num_games)
 
         self.state_in = nn.Linear(self.latent_dim, self.hidden_dim)
         self.act_in = nn.Sequential(
@@ -66,6 +68,7 @@ class CausalLatentPredictor(nn.Module):
             nn.Linear(self.hidden_dim, self.hidden_dim),
         )
         self.step_pos_emb = nn.Embedding(self.max_horizon, self.hidden_dim)
+        self.game_emb = nn.Embedding(self.num_games, self.hidden_dim)
 
         self.blocks = nn.ModuleList(
             [AdaLNZeroBlock(self.hidden_dim, self.hidden_dim) for _ in range(num_layers)]
@@ -75,19 +78,22 @@ class CausalLatentPredictor(nn.Module):
             nn.Linear(self.hidden_dim, self.latent_dim),
         )
 
-    def step(self, z_curr: torch.Tensor, act_curr: torch.Tensor, step_idx: int) -> torch.Tensor:
-        """Predict next latent z_{t+k+1} given current latent z_{t+k} and action a_{t+k}."""
+    def step(self, z_curr: torch.Tensor, act_curr: torch.Tensor, step_idx: int, game_id: int | None = None) -> torch.Tensor:
+        """Predict next latent z_{t+k+1} given current latent z_{t+k}, action a_{t+k}, and game_id."""
         if step_idx >= self.max_horizon:
             raise ValueError(f"step_idx {step_idx} exceeds max_horizon {self.max_horizon}")
         h = self.state_in(z_curr)
         pos = self.step_pos_emb.weight[step_idx].unsqueeze(0).expand(z_curr.shape[0], -1)
         cond = self.act_in(act_curr) + pos
+        if game_id is not None:
+            g_emb = self.game_emb.weight[game_id % self.num_games].unsqueeze(0).expand(z_curr.shape[0], -1)
+            cond = cond + g_emb
         for block in self.blocks:
             h = block(h, cond)
         return z_curr + self.out_proj(h)
 
-    def forward(self, z_t: torch.Tensor, actions: torch.Tensor) -> torch.Tensor:
-        """Roll out autoregressively over actions of shape (B, H, A) -> (B, H, D)."""
+    def forward(self, z_t: torch.Tensor, actions: torch.Tensor, game_id: int | None = None) -> torch.Tensor:
+        """Roll out autoregressively over actions of shape (B, H, A) -> (B, H, D), conditioned on game_id."""
         if actions.ndim != 3:
             raise ValueError(f"Expected actions (B, H, A), got {tuple(actions.shape)}")
         _, horizon, _ = actions.shape
@@ -97,7 +103,7 @@ class CausalLatentPredictor(nn.Module):
         z_curr = z_t
         preds: list[torch.Tensor] = []
         for k in range(horizon):
-            z_curr = self.step(z_curr, actions[:, k, :], step_idx=k)
+            z_curr = self.step(z_curr, actions[:, k, :], step_idx=k, game_id=game_id)
             preds.append(z_curr)
         return torch.stack(preds, dim=1)
 

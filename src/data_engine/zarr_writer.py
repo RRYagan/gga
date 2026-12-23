@@ -55,8 +55,8 @@ class ZarrTrajectoryWriter:
             )
             meta_arr = self._root.create_array(
                 "meta",
-                shape=(n_add, 3),
-                chunks=(self.chunk_steps, 3),
+                shape=(n_add, 5),
+                chunks=(self.chunk_steps, 5),
                 dtype="float32",
             )
             return frames_arr, actions_arr, meta_arr
@@ -69,7 +69,7 @@ class ZarrTrajectoryWriter:
         new_len = old_len + n_add
         frames_arr.resize((new_len, *self.img_shape))
         actions_arr.resize((new_len, self.act_dim))
-        meta_arr.resize((new_len, 3))
+        meta_arr.resize((new_len, 5))
         return frames_arr, actions_arr, meta_arr
 
     def append_snapshot(self, snap: RingSnapshot) -> int:
