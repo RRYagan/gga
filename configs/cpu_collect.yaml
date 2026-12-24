@@ -1,5 +1,14 @@
 # CPU data-collection profile: avoids CUDA VRAM while the GPU is under load.
 # Same schema as configs/local_12gb.yaml; compile flags disabled (CPU eager).
+#
+# LATENCY GATE NOTE (hardware-based): the latency/VRAM gate enforced by
+# scripts/run.sh (mean <= 15 ms, p95 <= 15 ms, peak VRAM <= 150 MB) is tied to
+# the inference hardware, not to the config knobs. Under the current CPU-only
+# profile (GPU occupied by the strata model, ~247 MiB free vs ~113 MB weights),
+# inference runs ~46.7 ms mean / ~49.7 ms p95 and cannot meet the 15 ms reflex
+# target. This gate must be re-tested on full GPU once the GPU is free (i.e.
+# not under CPU/strata load). Until then, treat the latency gate as a
+# hardware constraint, not a config defect.
 profile: cpu_collect
 
 hardware:
