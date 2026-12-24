@@ -117,6 +117,14 @@ class ZarrEpisodeSampler:
             if int(self._meta.shape[0]) > 0
             else np.empty((0, 5), dtype=np.float32)
         )
+        # Stores collected before the 5-column schema fix carry only
+        # [episode_id, valid, pixel_delta]. Pad reward/done with zeros so the
+        # survival head still trains: there is no local reward signal, so the
+        # targets remain heuristic proxies (motion/validity/flash/stall).
+        if meta_np.shape[1] < 5:
+            padded = np.zeros((meta_np.shape[0], 5), dtype=np.float32)
+            padded[:, :meta_np.shape[1]] = meta_np
+            meta_np = padded
         self.survival_targets: np.ndarray = self._compute_survival_targets(meta_np)
         self.valid_starts: np.ndarray = self._build_valid_starts(meta_np)
 
