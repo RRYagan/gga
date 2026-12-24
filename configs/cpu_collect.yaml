@@ -23,9 +23,9 @@ world_model:
   backbone: resnet18
   predictor_hidden_dim: 256
   predictor_layers: 4
-  checkpoint: work/checkpoints/lewm_multigame_surv.pt
+  checkpoint: work/checkpoints/lewm_sigreg0.20.pt
   survival_weight: 0.25
-  sigreg_lambda: 0.05
+  sigreg_lambda: 0.20
   sigreg_slices: 64
   cem_candidates: 128
   cem_horizon: 6
