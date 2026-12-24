@@ -1,0 +1,6 @@
+step=1/500 total=3.5480 pred=3.3481 sigreg=0.1271 surv=0.6981 mean_std=1.6191
+step=125/500 total=0.7105 pred=0.5384 sigreg=0.4168 surv=0.3553 mean_std=0.7810
+step=250/500 total=0.6039 pred=0.5080 sigreg=0.1658 surv=0.2507 mean_std=0.7721
+step=375/500 total=0.7409 pred=0.4677 sigreg=1.0430 surv=0.2583 mean_std=0.7627
+step=500/500 total=0.3833 pred=0.3141 sigreg=0.2664 surv=0.0640 mean_std=0.6920
+Saved checkpoint to work/checkpoints/lewm_sigreg0.20.pt
