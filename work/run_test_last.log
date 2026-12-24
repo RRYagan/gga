@@ -1,0 +1,11 @@
+=== 1. Canonical GGAAgentWrapper Harness (4 games x 20 steps, ckpt=work/checkpoints/lewm_sigreg0.20.pt) ===
+[asteroid_capitalist] completed 20/20 steps in 1384.7 ms -> /home/kr/Projects/AI/Kaggle/generalist-gaming-agent/work/traces/asteroid_capitalist_ep0_1798080766
+[blarglike] completed 20/20 steps in 1157.0 ms -> /home/kr/Projects/AI/Kaggle/generalist-gaming-agent/work/traces/blarglike_ep1_1798080768
+[cavebots] completed 20/20 steps in 1297.7 ms -> /home/kr/Projects/AI/Kaggle/generalist-gaming-agent/work/traces/cavebots_ep2_1798080769
+[off_line] completed 20/20 steps in 741.5 ms -> /home/kr/Projects/AI/Kaggle/generalist-gaming-agent/work/traces/off_line_ep3_1798080770
+=== 2. Latency & VRAM Gate (100 iters) ===
+config=configs/cpu_collect.yaml checkpoint=work/checkpoints/lewm_sigreg0.20.pt device=cpu wm_loaded=True
+device=cpu mean_step=46.70ms p95=49.67ms peak_vram=0.0MB
+target=15.0ms mean_ok=False p95_ok=False
+Estimated compute across 32 games x 3000 steps: 4483.4s (74.72 min)
+GATE FAILED: mean=46.70ms > 15.0ms; p95=49.67ms > 15.0ms

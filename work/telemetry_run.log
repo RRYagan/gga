@@ -1,0 +1,6 @@
+step=1/500 total=3.8015 pred=3.5365 sigreg=0.4104 surv=0.7316 mean_std=1.6663 ema_delta=0.5491
+step=125/500 total=0.9715 pred=0.8496 sigreg=0.1867 surv=0.3382 mean_std=0.9082 ema_delta=7.1603
+step=250/500 total=0.8950 pred=0.7507 sigreg=0.4260 surv=0.2366 mean_std=0.8357 ema_delta=15.3788
+step=375/500 total=0.5207 pred=0.4196 sigreg=0.2183 surv=0.2301 mean_std=0.7160 ema_delta=1.0040
+step=500/500 total=0.6431 pred=0.5223 sigreg=0.5206 surv=0.0667 mean_std=0.7763 ema_delta=1.0913
+Saved checkpoint to work/checkpoints/lewm_sigreg0.20.pt
