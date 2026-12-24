@@ -43,7 +43,11 @@ GGA_CONFIG="${GGA_CONFIG:-}"
 COLLECT_STEPS="${COLLECT_STEPS:-}"
 TRAIN_STEPS="${TRAIN_STEPS:-}"
 TRAIN_EPOCHS="${TRAIN_EPOCHS:-}"
-ZARR_STORE="${ZARR_STORE:-}"
+# Always collect gameplay trajectories for further training: every run flushes
+# into a fresh 5-column-schema Zarr store (the writer's meta is [episode_id,
+# valid, pixel_delta, reward, done]); the old 3-column stores cannot accept
+# appended 5-column rows, so gameplay_data.zarr is the collection target.
+ZARR_STORE="${ZARR_STORE:-work/zarr_store/gameplay_data.zarr}"
 
 EXTRACT_FRAMES="${EXTRACT_FRAMES:-0}"
 FRAME_STRIDE="${FRAME_STRIDE:-1}"
@@ -156,6 +160,8 @@ run_test() {
   local local_args=(--steps "${STEPS}" --max-games "${MAX_GAMES}")
   [[ -n "${GGA_CONFIG}" ]] && local_args+=(--config "${GGA_CONFIG}")
   [[ -n "${ckpt_to_use}" ]] && local_args+=(--checkpoint "${ckpt_to_use}")
+  # Always collect: every test run flushes gameplay trajectories into the store.
+  local_args+=(--zarr-store "${ZARR_STORE}")
   uv run python scripts/run_local_games.py "${local_args[@]}"
 
   echo "=== 2. Latency & VRAM Gate (${PROFILE_ITERS} iters) ==="
@@ -230,9 +236,8 @@ run_browser() {
   )
   [[ -n "${GGA_CONFIG}" ]] && browser_args+=(--config "${GGA_CONFIG}")
   [[ -n "${CKPT}" ]] && browser_args+=(--checkpoint "${CKPT}")
-  if [[ -n "${ZARR_STORE:-}" ]]; then
-    browser_args+=(--zarr-store "${ZARR_STORE}")
-  fi
+  # Always collect: every browser run flushes gameplay trajectories into the store.
+  browser_args+=(--zarr-store "${ZARR_STORE}")
 
   uv run python scripts/run_local_games.py "${browser_args[@]}"
 

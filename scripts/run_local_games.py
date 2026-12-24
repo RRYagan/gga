@@ -316,7 +316,12 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=50)
     parser.add_argument("--max-games", type=int, default=4)
     parser.add_argument("--save-video", action="store_true")
-    parser.add_argument("--zarr-store", type=Path, default=None)
+    parser.add_argument(
+        "--zarr-store",
+        type=Path,
+        default=Path("work/zarr_store/gameplay_data.zarr"),
+        help="Zarr v3 store every run flushes trajectories into (always collect for further training)",
+    )
     parser.add_argument("--chunk-steps", type=int, default=256)
     parser.add_argument("--env-mode", choices=["synthetic", "browser"], default="synthetic")
     parser.add_argument("--headless", action="store_true", help="Force headless Chromium")

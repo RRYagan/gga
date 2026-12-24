@@ -1,4 +1,4 @@
 config=configs/cpu_collect.yaml checkpoint=work/checkpoints/lewm_sigreg0.20.pt device=cpu wm_loaded=True
-device=cpu mean_step=46.70ms p95=49.67ms peak_vram=0.0MB
+device=cpu mean_step=42.83ms p95=43.70ms peak_vram=0.0MB
 target=15.0ms mean_ok=False p95_ok=False
-Estimated compute across 32 games x 3000 steps: 4483.4s (74.72 min)
+Estimated compute across 32 games x 3000 steps: 4111.7s (68.53 min)
