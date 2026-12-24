@@ -16,6 +16,7 @@ Planned flow
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import numpy as np
 import torch
@@ -43,6 +44,8 @@ def main() -> None:
     parser.add_argument("--sigreg-lambda", type=float, default=0.20)
     parser.add_argument("--ema-momentum", type=float, default=0.90)
     parser.add_argument("--held-out", type=int, default=0, help="Episodes held out for validation")
+    parser.add_argument("--telemetry", type=Path, default=Path("work/telemetry/lewm_train.jsonl"),
+                        help="Per-step world-model internal telemetry JSONL (EMA delta, latent drift, SIGReg curve)")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -113,12 +116,36 @@ def main() -> None:
             for p_main, p_target in zip(enc.parameters(), target_enc.parameters()):
                 p_target.mul_(momentum).add_(p_main, alpha=1.0 - momentum)
 
+        # Internal telemetry per step: EMA target delta (parameter-space drift between
+        # the trainable encoder and the frozen EMA target), latent drift, and the
+        # SIGReg curve. This is the "under the hood" data that lets us watch JEPA
+        # collapse risk directly instead of relying on the aggregate loss alone.
+        ema_delta = 0.0
+        with torch.no_grad():
+            for p_main, p_target in zip(enc.parameters(), target_enc.parameters()):
+                ema_delta += float((p_main - p_target).norm().item())
+        latent_std = float(all_z.detach().std(dim=0).mean().item())
+        telemetry_row = {
+            "step": step + 1,
+            "total": float(total_loss.detach().item()),
+            "pred": float(losses.pred_loss.detach().item()),
+            "sigreg": float(losses.sigreg_loss.detach().item()),
+            "surv": surv_loss_val,
+            "mean_std": latent_std,
+            "ema_delta": ema_delta,
+            "ema_momentum": momentum,
+            "sigreg_lambda": args.sigreg_lambda,
+        }
+        # Write the per-step telemetry row into the JSONL (append mode).
+        args.telemetry.parent.mkdir(parents=True, exist_ok=True)
+        with args.telemetry.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(telemetry_row) + "\n")
+
         if (step + 1) % max(1, args.steps // 4) == 0 or step == 0:
-            latent_std = float(all_z.detach().std(dim=0).mean().item())
             print(
                 f"step={step + 1}/{args.steps} total={total_loss.detach().item():.4f} "
                 f"pred={losses.pred_loss.detach().item():.4f} sigreg={losses.sigreg_loss.detach().item():.4f} "
-                f"surv={surv_loss_val:.4f} mean_std={latent_std:.4f}"
+                f"surv={surv_loss_val:.4f} mean_std={latent_std:.4f} ema_delta={ema_delta:.4f}"
             )
 
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)

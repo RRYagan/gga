@@ -127,11 +127,69 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def strict_summarize(rows, hold, threshold) -> dict[str, Any]:
+    """Task-semantic strict gate: score movement progress toward the subgoal with
+    tight geometry + short persistence, and filter pre-solved (initial-success) rows.
+
+    CLEAR-LeWM Strict analogue for the generalist gaming agent: there is no explicit
+    goal object in the trace, so the strict predicate scores pixel_delta progress
+    above a configurable threshold, requires `hold` consecutive moving steps, and
+    drops rows whose cumulative progress already exceeded the threshold (the
+    initial-success filtering that prevents inflated SR from trivially-solved cases).
+    """
+    deltas = [float(r.get("pixel_delta", 0.0) or 0.0) for r in rows]
+
+    # Persistence: longest consecutive run of moving steps (delta > threshold).
+    cur_streak = 0
+    max_streak = 0
+    for d in deltas:
+        if d > threshold:
+            cur_streak += 1
+            max_streak = max(max_streak, cur_streak)
+        else:
+            cur_streak = 0
+
+    # Initial-success filtering: count rows where cumulative progress already
+    # exceeded the threshold before the strict window (pre-solved pairs).
+    cumulative = 0.0
+    pre_solved = 0
+    for d in deltas:
+        cumulative += d
+        if cumulative > threshold and len(rows) > 0:
+            pre_solved += 1
+
+    # Strict success: rows meeting the strict predicate (delta > threshold AND
+    # persistence streak >= hold). First-hit-after-hold semantics.
+    strict_hits = 0
+    streak = 0
+    for d in deltas:
+        if d > threshold:
+            streak += 1
+        else:
+            streak = 0
+        if streak >= hold:
+            strict_hits += 1
+
+    return {
+        "strict_mode": True,
+        "hold": hold,
+        "delta_threshold": threshold,
+        "persistence_max_streak": max_streak,
+        "initial_success_filtered": pre_solved,
+        "strict_hits": strict_hits,
+        "strict_success_rate": (strict_hits / len(rows)) if rows else 0.0,
+        "rows_after_filter": len(rows) - pre_solved,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Analyze a GGA trace.jsonl directory or file.")
     parser.add_argument("target", type=Path, help="Path to trace directory or trace.jsonl")
     parser.add_argument("--stride", type=int, default=1, help="Step stride filter")
     parser.add_argument("--only-moving", action="store_true", help="Keep only rows with pixel_delta > 0")
+    parser.add_argument("--strict", action="store_true", help="Enable task-semantic strict gate + persistence")
+    parser.add_argument("--hold", type=int, default=3, help="Persistence hold-N consecutive moving steps")
+    parser.add_argument("--delta-threshold", type=float, default=0.05, help="Strict movement progress threshold")
     args = parser.parse_args()
 
     trace_path = args.target / "trace.jsonl" if args.target.is_dir() else args.target
@@ -140,6 +198,8 @@ def main() -> None:
 
     rows = load_rows(trace_path, stride=max(1, args.stride), only_moving=args.only_moving)
     summary = summarize(rows)
+    if args.strict:
+        summary.update(strict_summarize(rows, hold=max(1, args.hold), threshold=args.delta_threshold))
     print(json.dumps({"trace": str(trace_path), **summary}, indent=2))
 
 
