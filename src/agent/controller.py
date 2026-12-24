@@ -323,6 +323,9 @@ class DualSpeedController:
 
             # _extract_frame already resized to img_shape; reuse for the ring buffer.
             resized = rgb_frame
+            # Compute reward (heuristic proxy) and done (episode-terminal)
+            reward = delta / max(1.0, abs(delta))  # normalize to [0,1]
+            done = True if self.flags.snapshot().get("is_gameover") else False
             if self.ring_buffer is not None:
                 try:
                     self.ring_buffer.push(
@@ -331,6 +334,8 @@ class DualSpeedController:
                         episode_id=self.episode_id,
                         valid=True,
                         pixel_delta=delta,
+                        reward=reward,
+                        done=done,
                     )
                 except TypeError:
                     self.ring_buffer.push(
@@ -339,6 +344,8 @@ class DualSpeedController:
                         self.episode_id,
                         True,
                         delta,
+                        reward,
+                        done,
                     )
 
             latency_ms = (time.perf_counter() - t0) * 1000.0

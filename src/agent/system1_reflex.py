@@ -529,11 +529,51 @@ class System1Reflex:
         cost = seq_duration_ms / max(1.0, remaining_ms)
         return min(1.0, cost)
 
-    def _encode_action_vec(self, action_idx: int, num_slots: int) -> np.ndarray:
+    def _encode_action_vec(
+        self,
+        action_idx: int,
+        num_slots: int,
+        keys: list[str] | None = None,
+        params: dict[str, Any] | None = None,
+        viewport: tuple[int, int] | None = None,
+    ) -> np.ndarray:
+        """Encode keys + buttons + pointer x/y + duration into the 32-dim action vector.
+
+        Layout: slots 0-7 key one-hot, 8-10 buttons, 11-12 pointer x/y, 13 duration.
+        """
         vec = np.zeros((self.act_dim,), dtype=np.float32)
-        if 0 <= action_idx < self.act_dim:
-            denom = max(1, min(num_slots, self.act_dim))
-            vec[action_idx % denom] = 1.0
+
+        # Slots 0-7: key one-hot (from the keys list at action_idx)
+        if keys and 0 <= action_idx < len(keys):
+            key = keys[action_idx]
+            if key in self.key_pool:
+                key_idx = self.key_pool.index(key)
+                if key_idx < 8:
+                    vec[key_idx] = 1.0
+
+        # Slots 8-10: buttons (left, right, middle)
+        if params:
+            buttons = params.get("buttons")
+            if isinstance(buttons, list):
+                for i, btn in enumerate(buttons[:3]):
+                    if i < 3:
+                        vec[8 + i] = 1.0
+
+        # Slots 11-12: pointer x/y normalized to [0,1] relative to viewport
+        if params and viewport:
+            x = params.get("x")
+            y = params.get("y")
+            if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+                w, h = viewport
+                vec[11] = float(x) / max(1, w - 1)
+                vec[12] = float(y) / max(1, h - 1)
+
+        # Slot 13: duration normalized to seconds
+        if params:
+            duration = params.get("duration_ms") or params.get("hold_ms")
+            if isinstance(duration, (int, float)):
+                vec[13] = float(duration) / 1000.0
+
         return vec
 
     def select_action(
@@ -565,7 +605,7 @@ class System1Reflex:
             return ReflexDecision(
                 tool=action[0],
                 params=action[1],
-                action_vec=self._encode_action_vec(0, num_slots),
+                action_vec=self._encode_action_vec(0, num_slots, keys=keys, params=action[1], viewport=viewport),
                 action_idx=0,
                 used_cem=False,
                 plan_score=0.0,
@@ -577,7 +617,7 @@ class System1Reflex:
             return ReflexDecision(
                 tool=tool,
                 params=params,
-                action_vec=self._encode_action_vec(0, num_slots),
+                action_vec=self._encode_action_vec(0, num_slots, keys=keys, params=params, viewport=viewport),
                 action_idx=0,
                 used_cem=False,
                 plan_score=0.0,
@@ -588,7 +628,7 @@ class System1Reflex:
             return ReflexDecision(
                 tool=tool,
                 params=params,
-                action_vec=self._encode_action_vec(0, num_slots),
+                action_vec=self._encode_action_vec(0, num_slots, keys=keys, params=params, viewport=viewport),
                 action_idx=0,
                 used_cem=False,
                 plan_score=0.0,
@@ -600,7 +640,7 @@ class System1Reflex:
             return ReflexDecision(
                 tool=tool,
                 params=params,
-                action_vec=self._encode_action_vec(num_slots - 1, num_slots),
+                action_vec=self._encode_action_vec(num_slots - 1, num_slots, keys=keys, params=params, viewport=viewport),
                 action_idx=num_slots - 1,
                 used_cem=False,
                 plan_score=0.0,
@@ -704,7 +744,7 @@ class System1Reflex:
                 return ReflexDecision(
                     tool=tool,
                     params=params,
-                    action_vec=self._encode_action_vec(first_idx, num_slots),
+                    action_vec=self._encode_action_vec(first_idx, num_slots, keys=keys, params=params, viewport=viewport),
                     action_idx=first_idx,
                     used_cem=True,
                     plan_score=float(plan.best_score),
@@ -715,7 +755,7 @@ class System1Reflex:
             return ReflexDecision(
                 tool=tool,
                 params=params,
-                action_vec=self._encode_action_vec(num_slots - 1, num_slots),
+                action_vec=self._encode_action_vec(num_slots - 1, num_slots, keys=keys, params=params, viewport=viewport),
                 action_idx=num_slots - 1,
                 used_cem=False,
                 plan_score=0.0,
@@ -733,7 +773,7 @@ class System1Reflex:
                 return ReflexDecision(
                     tool=tool,
                     params=params,
-                    action_vec=self._encode_action_vec(idx, num_slots),
+                    action_vec=self._encode_action_vec(idx, num_slots, keys=keys, params=params, viewport=viewport),
                     action_idx=idx,
                     used_cem=False,
                     plan_score=0.0,
@@ -748,7 +788,7 @@ class System1Reflex:
         return ReflexDecision(
             tool=tool,
             params=params,
-            action_vec=self._encode_action_vec(idx, num_slots),
+            action_vec=self._encode_action_vec(idx, num_slots, keys=keys, params=params, viewport=viewport),
             action_idx=idx,
             used_cem=False,
             plan_score=0.0,

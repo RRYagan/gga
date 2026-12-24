@@ -40,6 +40,9 @@ def main() -> None:
     parser.add_argument("--backbone", type=str, default="resnet18")
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--survival-weight", type=float, default=0.25)
+    parser.add_argument("--sigreg-lambda", type=float, default=0.20)
+    parser.add_argument("--ema-momentum", type=float, default=0.90)
+    parser.add_argument("--held-out", type=int, default=0, help="Episodes held out for validation")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -47,7 +50,12 @@ def main() -> None:
     if len(sampler) == 0:
         raise RuntimeError(f"No valid windows in {args.store}. Run collect_trajectories.py first.")
 
+    # Main encoder (trainable), frozen EMA target encoder (JEPA collapse guard).
     enc = LeWMEncoder(latent_dim=args.latent_dim, backbone_name=args.backbone, pretrained=False).to(device)
+    target_enc = LeWMEncoder(latent_dim=args.latent_dim, backbone_name=args.backbone, pretrained=False).to(device)
+    # Seed the target from the main encoder so the EMA starts aligned.
+    target_enc.load_state_dict(enc.state_dict())
+    target_enc.eval()
     pred = CausalLatentPredictor(
         latent_dim=args.latent_dim,
         act_dim=args.act_dim,
@@ -56,12 +64,14 @@ def main() -> None:
         max_horizon=max(16, args.horizon),
     ).to(device)
     surv_head = SurvivalValueHead(latent_dim=args.latent_dim, hidden_dim=64).to(device)
-    loss_fn = LeWMTotalLoss(sigreg_lambda=0.05, num_slices=64).to(device)
+    loss_fn = LeWMTotalLoss(sigreg_lambda=args.sigreg_lambda, num_slices=64).to(device)
 
     opt = torch.optim.AdamW(
         list(enc.parameters()) + list(pred.parameters()) + list(surv_head.parameters()),
         lr=args.lr,
     )
+
+    momentum = min(max(float(args.ema_momentum), 0.0), 0.99)
 
     rng = np.random.default_rng(42)
     enc.train()
@@ -76,8 +86,10 @@ def main() -> None:
 
         b_sz, h_fut, h_px, w_px, c_px = s_fut.shape
         z_t = enc(s_t)
+        # JEPA: predict against the frozen EMA target encoder, not the trainable one.
         with torch.no_grad():
-            z_fut_target = enc(s_fut.reshape(b_sz * h_fut, h_px, w_px, c_px)).reshape(b_sz, h_fut, -1)
+            target_enc.eval()
+            z_fut_target = target_enc(s_fut.reshape(b_sz * h_fut, h_px, w_px, c_px)).reshape(b_sz, h_fut, -1)
         z_fut_pred = pred(z_t, a_fut)
 
         all_z = torch.cat([z_t, z_fut_pred.reshape(b_sz * h_fut, -1)], dim=0)
@@ -96,6 +108,11 @@ def main() -> None:
         total_loss.backward()
         opt.step()
 
+        # EMA update of the target encoder toward the main encoder.
+        with torch.no_grad():
+            for p_main, p_target in zip(enc.parameters(), target_enc.parameters()):
+                p_target.mul_(momentum).add_(p_main, alpha=1.0 - momentum)
+
         if (step + 1) % max(1, args.steps // 4) == 0 or step == 0:
             latent_std = float(all_z.detach().std(dim=0).mean().item())
             print(
@@ -110,6 +127,7 @@ def main() -> None:
             "encoder": enc.state_dict(),
             "predictor": pred.state_dict(),
             "survival_head": surv_head.state_dict(),
+            "ema_target_encoder": target_enc.state_dict(),
         },
         args.checkpoint,
     )

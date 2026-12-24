@@ -83,8 +83,9 @@ class LatentCEMPlanner:
         action_side_risk: torch.Tensor | None = None,
         survival_logits: torch.Tensor | None = None,
         num_classes: int | None = None,
+        done_mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Score candidate trajectories of shape (M, H, D) from z_start of shape (1, D)."""
+        """Score candidate trajectories of shape (M, H, D) from z_start of shape (1, D), with done masking."""
         width = num_classes if num_classes is not None else self.num_actions
         disp = rollout_latents - z_start.unsqueeze(1)
         step_dists = torch.linalg.norm(disp, dim=-1)  # (M, H)
@@ -144,6 +145,11 @@ class LatentCEMPlanner:
             mean_survival = surv_probs.mean(dim=-1)
             score = score + self.survival_weight * mean_survival
 
+        # Done masking: penalize terminal steps (done=True) heavily
+        if done_mask is not None:
+            done_penalty = done_mask.to(device=score.device, dtype=score.dtype).sum(dim=-1)
+            score = score - 1e4 * done_penalty
+
         return torch.nan_to_num(score, nan=-1e9, posinf=1e9, neginf=-1e9)
 
     @torch.no_grad()
@@ -156,6 +162,7 @@ class LatentCEMPlanner:
         init_probs: torch.Tensor | None = None,
         recent_action_counts: torch.Tensor | None = None,
         action_side_risk: torch.Tensor | None = None,
+        game_id: int | None = None,
     ) -> CEMPlanResult:
         """Run CEM over candidate action sequences and return the highest-scoring rollout."""
         if predictor.training:
@@ -206,7 +213,7 @@ class LatentCEMPlanner:
             cand_indices = sampled_flat.t().contiguous()  # (M, H)
             cand_actions = self._indices_to_actions(cand_indices, device=device, num_classes=a_dim)  # (M, H, act_dim)
 
-            rollouts = predictor(z_start_batch, cand_actions)  # (M, H, D)
+            rollouts = predictor(z_start_batch, cand_actions, game_id=game_id)  # (M, H, D)
             surv_head = getattr(self, "survival_head", None)
             survival_logits: torch.Tensor | None = None
             if surv_head is not None and self.survival_weight != 0.0:
