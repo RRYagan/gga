@@ -1,0 +1,53 @@
+# Config dictionary for the SIGReg-lambda sweep — full parameter picture for analysis.
+# Every run uses the same fixed parameters except sigreg_lambda; the dict below
+# records all values so the analysis can be judged against the full config,
+# not just the swept knob.
+# Runs: 500 steps each, CPU only (CUDA_VISIBLE_DEVICES="").
+# Data: work/zarr_store/real_data.zarr (600 rows, old 3-column meta, padded by
+# episode_sampler to reward=0/done=0 heuristic survival proxies).
+
+profile: cpu_collect_sweep
+
+common:
+  device: cpu
+  store: work/zarr_store/real_data.zarr
+  steps: 500
+  batch_size: 8
+  horizon: 4
+  stride: 1
+  latent_dim: 256
+  act_dim: 32
+  backbone: resnet18
+  lr: 0.0003
+  survival_weight: 0.25
+  ema_momentum: 0.90
+  sigreg_slices: 64
+  predictor_num_layers: 4
+  predictor_hidden_dim: 256
+  survival_hidden_dim: 64
+  compile_encoder: false
+  compile_predictor: false
+  seed: 42
+
+variants:
+  # Each variant lists the single knob that varies + its checkpoint.
+  sigreg_0.20:
+    sigreg_lambda: 0.20
+    checkpoint: work/checkpoints/lewm_sigreg020.pt
+  sigreg_0.30:
+    sigreg_lambda: 0.30
+    checkpoint: work/checkpoints/lewm_sigreg030.pt
+  sigreg_0.40:
+    sigreg_lambda: 0.40
+    checkpoint: work/checkpoints/lewm_sigreg040.pt
+  sigreg_0.50:
+    sigreg_lambda: 0.50
+    checkpoint: work/checkpoints/lewm_sigreg050.pt
+
+# Analysis metric set per run (recorded from the final 500-step log):
+metrics:
+  - total_loss
+  - pred_loss
+  - sigreg_loss       # raw term (before lambda weighting)
+  - survival_loss
+  - mean_std          # latent isotropy signal
